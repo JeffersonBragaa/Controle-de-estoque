@@ -47,6 +47,7 @@ next-env.d.ts
 
 # Arquivos e Agentes de IA
 AGENTS.md
+!/AGENTS.md
 PROJECT.md
 DESIGN.md
 ARCHITECTURE.md
