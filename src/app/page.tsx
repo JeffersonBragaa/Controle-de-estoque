@@ -5,31 +5,43 @@ import Link from 'next/link';
 import type { Produto } from '@/types';
 import { Header, Sidebar, Loader, Button, ProductCard } from '@/components';
 import styles from './page.module.css';
+import { useAuth } from '@/hooks/useAuth';
+import { fetchAutenticado, getAccessToken, getSessionVersion } from '@/contexts/AuthContext';
 
 export default function Dashboard() {
+  const { carregando: restaurandoSessao, autenticado, erro: erroSessao, refreshUser } = useAuth();
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   useEffect(() => {
+    if (restaurandoSessao || !autenticado) return;
+    const controller = new AbortController();
+    const versao = getSessionVersion();
+    const atual = () => !controller.signal.aborted && !!getAccessToken() && versao === getSessionVersion();
     async function carregarDados() {
+      setCarregando(true);
+      setErro(null);
       try {
-        const resposta = await fetch('/api/produtos');
+        const resposta = await fetchAutenticado('/api/produtos', { signal: controller.signal });
         const json = await resposta.json();
-        if (json.success) {
+        if (!atual()) return;
+        if (resposta.ok && json.success) {
           setProdutos(json.data || []);
         } else {
-          setErro(json.message);
+          setErro(resposta.status === 401 ? 'Sessão encerrada. Entre novamente.' : resposta.status === 403 ? 'Você não tem permissão para consultar os produtos.' : json.message || 'Erro ao carregar produtos.');
         }
       } catch {
-        setErro('Erro ao se conectar ao servidor.');
+        if (atual()) setErro('Erro ao se conectar ao servidor.');
       } finally {
-        setCarregando(false);
+        if (atual()) setCarregando(false);
       }
     }
-    carregarDados();
-  }, []);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void carregarDados();
+    return () => controller.abort();
+  }, [restaurandoSessao, autenticado]);
 
   const totalProdutos = produtos.reduce((acc, p) => acc + p.quantidade, 0);
   const totalItensDiferentes = produtos.length;
@@ -45,7 +57,11 @@ export default function Dashboard() {
       <div className={styles.conteudoPrincipal}>
         <Header titulo="Dashboard" onMenuClique={() => setIsSidebarOpen(true)} />
         <main className={styles.main}>
-          {carregando ? (
+          {restaurandoSessao ? (
+            <Loader />
+          ) : !autenticado ? (
+            <div role="alert"><p>{erroSessao || 'Sessão encerrada. Entre novamente.'}</p><Link href="/login">Ir para o login</Link>{erroSessao && <Button onClick={() => { void refreshUser(); }}>Tentar novamente</Button>}</div>
+          ) : carregando ? (
             <Loader />
           ) : erro ? (
             <div className={styles.erroContainer} role="alert">

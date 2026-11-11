@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { ProdutoFormData } from '@/types';
 import type { Local, Corredor, Gaveta } from '@/types';
-import { fetchAutenticado } from '@/contexts/AuthContext';
+import { useAuth } from '@/hooks/useAuth';
+import { fetchAutenticado, getAccessToken, getSessionVersion } from '@/contexts/AuthContext';
 import Input from '../Input';
 import Select from '../Select';
 import type { SelectOption } from '../Select';
@@ -16,22 +17,34 @@ export interface ProductFormProps {
   carregando: boolean;
 }
 
+function dadosDoFormulario(dados?: ProdutoFormData): ProdutoFormData {
+  return {
+    nome: dados?.nome || '',
+    descricao: dados?.descricao || '',
+    preco: dados?.preco ?? undefined,
+    quantidade: dados?.quantidade ?? 0,
+    local: dados?.local || '',
+    corredor: dados?.corredor || '',
+    gaveta: dados?.gaveta || '',
+    observacao: dados?.observacao || '',
+  };
+}
+
 const ProductForm: React.FC<ProductFormProps> = ({
   dadosIniciais,
   onSubmit,
   onCancelar,
   carregando,
 }) => {
-  const [form, setForm] = useState<ProdutoFormData>({
-    nome: '',
-    descricao: '',
-    preco: undefined,
-    quantidade: 0,
-    local: '',
-    corredor: '',
-    gaveta: '',
-    observacao: '',
-  });
+  const { carregando: restaurandoSessao, autenticado, erro: erroSessao, refreshUser } = useAuth();
+  const ativo = useRef(false);
+  const ciclo = useRef(0);
+  const intencao = useRef(0);
+  const sequencias = useRef<Record<string, number>>({});
+  const [errosOpcoes, setErrosOpcoes] = useState<Record<string, string>>({});
+  const [pendentes, setPendentes] = useState<Record<string, boolean>>({});
+  const [carregadas, setCarregadas] = useState<Record<string, boolean>>({});
+  const [form, setForm] = useState<ProdutoFormData>(() => dadosDoFormulario());
 
   const [erros, setErros] = useState<Partial<Record<keyof ProdutoFormData, string>>>({});
   const [modalConfirmacaoAberto, setModalConfirmacaoAberto] = useState(false);
@@ -41,108 +54,102 @@ const ProductForm: React.FC<ProductFormProps> = ({
   const [corredores, setCorredores] = useState<Corredor[]>([]);
   const [gavetas, setGavetas] = useState<Gaveta[]>([]);
 
-  // IDs selecionados (para carregar cascata)
-  const [, setLocalSelecionadoId] = useState('');
-  const [, setCorredorSelecionadoId] = useState('');
-
-  // Controle para evitar reset durante inicialização de edição
   const [inicializado, setInicializado] = useState(false);
+  const [sessaoFormulario, setSessaoFormulario] = useState<number | null>(null);
 
-  // Carregar locais ao montar
-  const carregarLocais = useCallback(async () => {
-    try {
-      const resposta = await fetchAutenticado('/api/locais');
-      const json = await resposta.json();
-      if (json.success) {
-        setLocais(json.data || []);
-        return json.data || [];
-      }
-    } catch {
-      // silencioso
-    }
-    return [];
-  }, []);
-
-  // Carregar corredores por local
-  const carregarCorredores = useCallback(async (localId: string) => {
-    if (!localId) {
-      setCorredores([]);
-      return [];
-    }
-    try {
-      const resposta = await fetchAutenticado(`/api/corredores?localId=${localId}`);
-      const json = await resposta.json();
-      if (json.success) {
-        setCorredores(json.data || []);
-        return json.data || [];
-      }
-    } catch {
-      // silencioso
-    }
-    return [];
-  }, []);
-
-  // Carregar gavetas por corredor
-  const carregarGavetas = useCallback(async (corredorId: string) => {
-    if (!corredorId) {
-      setGavetas([]);
-      return [];
-    }
-    try {
-      const resposta = await fetchAutenticado(`/api/gavetas?corredorId=${corredorId}`);
-      const json = await resposta.json();
-      if (json.success) {
-        setGavetas(json.data || []);
-        return json.data || [];
-      }
-    } catch {
-      // silencioso
-    }
-    return [];
-  }, []);
-
-  // Inicialização
   useEffect(() => {
-    const inicializar = async () => {
-      const locaisCarregados = await carregarLocais();
+    ativo.current = autenticado && !restaurandoSessao;
+    return () => { ativo.current = false; ciclo.current += 1; intencao.current += 1; };
+  }, [autenticado, restaurandoSessao]);
 
-      if (dadosIniciais) {
-        setForm({
-          nome: dadosIniciais.nome || '',
-          descricao: dadosIniciais.descricao || '',
-          preco: dadosIniciais.preco !== undefined && dadosIniciais.preco !== null ? dadosIniciais.preco : undefined,
-          quantidade: dadosIniciais.quantidade !== undefined ? dadosIniciais.quantidade : 0,
-          local: dadosIniciais.local || '',
-          corredor: dadosIniciais.corredor || '',
-          gaveta: dadosIniciais.gaveta || '',
-          observacao: dadosIniciais.observacao || '',
-        });
+  const operacaoAtual = useCallback(() => {
+    const versao = getSessionVersion();
+    const geracao = ciclo.current;
+    const selecao = intencao.current;
+    return () => ativo.current && !!getAccessToken() && versao === getSessionVersion() && geracao === ciclo.current && selecao === intencao.current;
+  }, []);
 
-        // Encontrar o local pelo nome para carregar corredores
-        const localEncontrado = locaisCarregados.find(
-          (l: Local) => l.nome.toLowerCase() === (dadosIniciais.local || '').toLowerCase()
-        );
-
-        if (localEncontrado) {
-          setLocalSelecionadoId(localEncontrado.id);
-          const corredoresCarregados = await carregarCorredores(localEncontrado.id);
-
-          const corredorEncontrado = corredoresCarregados.find(
-            (c: Corredor) => c.nome.toLowerCase() === (dadosIniciais.corredor || '').toLowerCase()
-          );
-
-          if (corredorEncontrado) {
-            setCorredorSelecionadoId(corredorEncontrado.id);
-            await carregarGavetas(corredorEncontrado.id);
-          }
-        }
+  // Falhas retornam null; somente uma resposta válida pode representar uma lista vazia.
+  const carregarOpcoes = useCallback(async <T,>(chave: string, url: string, atualizar: (dados: T[]) => void): Promise<T[] | null> => {
+    const atual = operacaoAtual();
+    if (!atual()) return null;
+    const sequencia = (sequencias.current[chave] || 0) + 1;
+    sequencias.current[chave] = sequencia;
+    const vigente = () => atual() && sequencias.current[chave] === sequencia;
+    setPendentes((estado) => ({ ...estado, [chave]: true }));
+    setErrosOpcoes((estado) => ({ ...estado, [chave]: '' }));
+    try {
+      const resposta = await fetchAutenticado(url);
+      if (!resposta.ok) {
+        throw new Error(resposta.status === 401 ? 'Sessão encerrada. Entre novamente.' : resposta.status === 403 ? 'Você não tem permissão para consultar as localizações.' : 'O servidor não conseguiu carregar as localizações. Tente novamente.');
       }
+      const json = await resposta.json();
+      if (!vigente()) return null;
+      if (!json.success || !Array.isArray(json.data)) throw new Error('Resposta inválida ao carregar as localizações. Tente novamente.');
+      atualizar(json.data);
+      setCarregadas((estado) => ({ ...estado, [chave]: true }));
+      return json.data;
+    } catch (erro) {
+      if (vigente()) setErrosOpcoes((estado) => ({ ...estado, [chave]: erro instanceof TypeError ? 'Falha de conexão ao carregar as localizações.' : erro instanceof SyntaxError ? 'Resposta inválida ao carregar as localizações.' : erro instanceof Error ? erro.message : 'Erro ao carregar as localizações.' }));
+      return null;
+    } finally {
+      if (vigente()) setPendentes((estado) => ({ ...estado, [chave]: false }));
+    }
+  }, [operacaoAtual]);
 
-      setInicializado(true);
-    };
+  const carregarLocais = useCallback(() => carregarOpcoes<Local>('locais', '/api/locais', setLocais), [carregarOpcoes]);
+  const carregarCorredores = useCallback((localId: string) => carregarOpcoes<Corredor>('corredores', `/api/corredores?localId=${localId}`, setCorredores), [carregarOpcoes]);
+  const carregarGavetas = useCallback((corredorId: string) => carregarOpcoes<Gaveta>('gavetas', `/api/gavetas?corredorId=${corredorId}`, setGavetas), [carregarOpcoes]);
 
-    inicializar();
-  }, [dadosIniciais, carregarLocais, carregarCorredores, carregarGavetas]);
+  const carregarLocalizacao = useCallback(async (dados?: ProdutoFormData) => {
+    const atual = operacaoAtual();
+    const listaLocais = await carregarLocais();
+    if (!atual() || !listaLocais || !dados) return;
+    const local = listaLocais.find((item) => item.nome.toLowerCase() === (dados.local || '').toLowerCase());
+    if (!local) return;
+    const listaCorredores = await carregarCorredores(local.id);
+    if (!atual() || !listaCorredores) return;
+    const corredor = listaCorredores.find((item) => item.nome.toLowerCase() === (dados.corredor || '').toLowerCase());
+    if (corredor) await carregarGavetas(corredor.id);
+  }, [operacaoAtual, carregarLocais, carregarCorredores, carregarGavetas]);
+
+  useEffect(() => {
+    if (restaurandoSessao || !autenticado) return;
+    intencao.current += 1;
+    const atual = operacaoAtual();
+    async function inicializar() {
+      setInicializado(false);
+      setLocais([]);
+      setCorredores([]);
+      setGavetas([]);
+      setPendentes({});
+      setErrosOpcoes({});
+      setCarregadas({});
+      setSessaoFormulario(getSessionVersion());
+      setForm(dadosDoFormulario(dadosIniciais));
+      await carregarLocalizacao(dadosIniciais);
+      if (atual()) setInicializado(true);
+    }
+    void inicializar();
+    return () => { intencao.current += 1; };
+  }, [restaurandoSessao, autenticado, dadosIniciais, operacaoAtual, carregarLocalizacao]);
+
+  const limparCascata = (chaves: string[]) => {
+    intencao.current += 1;
+    setPendentes({});
+    setErrosOpcoes((estado) => Object.fromEntries(Object.entries(estado).filter(([chave]) => !chaves.includes(chave))));
+    setCarregadas((estado) => ({ ...estado, ...Object.fromEntries(chaves.map((chave) => [chave, false])) }));
+    if (chaves.includes('corredores')) setCorredores([]);
+    if (chaves.includes('gavetas')) setGavetas([]);
+  };
+
+  const tentarNovamente = async () => {
+    limparCascata(['locais', 'corredores', 'gavetas']);
+    const atual = operacaoAtual();
+    setInicializado(false);
+    await carregarLocalizacao(form);
+    if (atual()) setInicializado(true);
+  };
 
   // Opções dos selects
   const locaisOptions: SelectOption[] = locais.map((l) => ({ value: l.nome, label: l.nome }));
@@ -180,43 +187,17 @@ const ProductForm: React.FC<ProductFormProps> = ({
 
   const handleSelectChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
     const { name, value } = e.target;
-
-    setForm((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
-
-    if (erros[name as keyof ProdutoFormData]) {
-      setErros((prev) => ({
-        ...prev,
-        [name]: undefined,
-      }));
-    }
-
+    setForm((prev) => ({ ...prev, [name]: value, ...(name === 'local' ? { corredor: '', gaveta: '' } : name === 'corredor' ? { gaveta: '' } : {}) }));
+    setErros((prev) => ({ ...prev, [name]: undefined }));
     if (name === 'local' && inicializado) {
-      const localObj = locais.find((l) => l.nome === value);
-      if (localObj) {
-        setLocalSelecionadoId(localObj.id);
-        await carregarCorredores(localObj.id);
-      } else {
-        setLocalSelecionadoId('');
-        setCorredores([]);
-      }
-      setCorredorSelecionadoId('');
-      setGavetas([]);
-      setForm((prev) => ({ ...prev, corredor: '', gaveta: '' }));
+      limparCascata(['corredores', 'gavetas']);
+      const local = locais.find((item) => item.nome === value);
+      if (local) await carregarCorredores(local.id);
     }
-
     if (name === 'corredor' && inicializado) {
-      const corredorObj = corredores.find((c) => c.nome === value);
-      if (corredorObj) {
-        setCorredorSelecionadoId(corredorObj.id);
-        await carregarGavetas(corredorObj.id);
-      } else {
-        setCorredorSelecionadoId('');
-        setGavetas([]);
-      }
-      setForm((prev) => ({ ...prev, gaveta: '' }));
+      limparCascata(['gavetas']);
+      const corredor = corredores.find((item) => item.nome === value);
+      if (corredor) await carregarGavetas(corredor.id);
     }
   };
 
@@ -250,7 +231,7 @@ const ProductForm: React.FC<ProductFormProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (validarFormulario()) {
+    if (operacaoAtual()() && validarFormulario()) {
       onSubmit(form);
     }
   };
@@ -287,58 +268,20 @@ const ProductForm: React.FC<ProductFormProps> = ({
   };
 
   const handleDesfazer = async () => {
-    if (dadosIniciais) {
-      setForm({
-        nome: dadosIniciais.nome || '',
-        descricao: dadosIniciais.descricao || '',
-        preco: dadosIniciais.preco !== undefined ? dadosIniciais.preco : undefined,
-        quantidade: dadosIniciais.quantidade || 0,
-        local: dadosIniciais.local || '',
-        corredor: dadosIniciais.corredor || '',
-        gaveta: dadosIniciais.gaveta || '',
-        observacao: dadosIniciais.observacao || '',
-      });
-
-      const localObj = locais.find(
-        (l) => l.nome.toLowerCase() === (dadosIniciais.local || '').toLowerCase()
-      );
-      if (localObj) {
-        setLocalSelecionadoId(localObj.id);
-        const corredoresCarregados = await carregarCorredores(localObj.id);
-        const corredorObj = corredoresCarregados.find(
-          (c: Corredor) => c.nome.toLowerCase() === (dadosIniciais.corredor || '').toLowerCase()
-        );
-        if (corredorObj) {
-          setCorredorSelecionadoId(corredorObj.id);
-          await carregarGavetas(corredorObj.id);
-        } else {
-          setCorredorSelecionadoId('');
-          setGavetas([]);
-        }
-      } else {
-        setLocalSelecionadoId('');
-        setCorredores([]);
-        setCorredorSelecionadoId('');
-        setGavetas([]);
-      }
-    } else {
-      setForm({
-        nome: '',
-        descricao: '',
-        preco: undefined,
-        quantidade: 0,
-        local: '',
-        corredor: '',
-        gaveta: '',
-        observacao: '',
-      });
-      setLocalSelecionadoId('');
-      setCorredorSelecionadoId('');
-      setCorredores([]);
-      setGavetas([]);
-    }
+    limparCascata(['locais', 'corredores', 'gavetas']);
+    const atual = operacaoAtual();
+    setInicializado(false);
+    setForm(dadosDoFormulario(dadosIniciais));
     setErros({});
+    await carregarLocalizacao(dadosIniciais);
+    if (atual()) setInicializado(true);
   };
+
+  if (restaurandoSessao) return <p role="status">Restaurando sessão...</p>;
+  if (!autenticado) return <div role="alert"><p>{erroSessao || 'Sessão encerrada. Entre novamente.'}</p><a href="/login">Ir para o login</a>{erroSessao && <Button type="button" onClick={() => { void refreshUser(); }}>Tentar novamente</Button>}</div>;
+  if (sessaoFormulario !== getSessionVersion()) return <p role="status">Carregando formulário...</p>;
+  const carregandoOpcoes = !inicializado || Object.values(pendentes).some(Boolean);
+  const erroOpcoes = Object.values(errosOpcoes).find(Boolean);
 
   return (
     <form className={styles.form} onSubmit={handleSubmit}>
@@ -390,6 +333,8 @@ const ProductForm: React.FC<ProductFormProps> = ({
         />
       </div>
 
+      {carregandoOpcoes && <p role="status">Carregando localizações...</p>}
+      {erroOpcoes && <div role="alert"><p>{erroOpcoes}</p><Button type="button" variante="secundario" onClick={() => { void tentarNovamente(); }} disabled={carregandoOpcoes}>Tentar novamente</Button></div>}
       <div className={styles.grupoLocalizacao}>
         <Select
           label="Local/Setor"
@@ -397,10 +342,10 @@ const ProductForm: React.FC<ProductFormProps> = ({
           value={form.local}
           onChange={handleSelectChange}
           options={locaisOptions}
-          placeholder="Selecione o local"
-          erro={erros.local}
+          placeholder={errosOpcoes.locais ? 'Não foi possível carregar locais' : pendentes.locais || !inicializado ? 'Carregando locais...' : carregadas.locais && locais.length === 0 ? 'Nenhum local cadastrado' : 'Selecione o local'}
+          erro={errosOpcoes.locais || erros.local}
           required
-          disabled={carregando}
+          disabled={carregando || carregandoOpcoes || !!errosOpcoes.locais}
         />
         <Select
           label="Corredor"
@@ -408,10 +353,10 @@ const ProductForm: React.FC<ProductFormProps> = ({
           value={form.corredor}
           onChange={handleSelectChange}
           options={corredoresOptions}
-          placeholder="Selecione o corredor"
-          erro={erros.corredor}
+          placeholder={errosOpcoes.corredores ? 'Não foi possível carregar corredores' : pendentes.corredores ? 'Carregando corredores...' : carregadas.corredores && corredores.length === 0 ? 'Nenhum corredor cadastrado' : 'Selecione o corredor'}
+          erro={errosOpcoes.corredores || erros.corredor}
           required
-          disabled={carregando || !form.local}
+          disabled={carregando || carregandoOpcoes || !form.local || !!errosOpcoes.corredores}
         />
         <Select
           label="Gaveta/Prateleira"
@@ -419,10 +364,10 @@ const ProductForm: React.FC<ProductFormProps> = ({
           value={form.gaveta}
           onChange={handleSelectChange}
           options={gavetasOptions}
-          placeholder="Selecione a gaveta"
-          erro={erros.gaveta}
+          placeholder={errosOpcoes.gavetas ? 'Não foi possível carregar gavetas' : pendentes.gavetas ? 'Carregando gavetas...' : carregadas.gavetas && gavetas.length === 0 ? 'Nenhuma gaveta cadastrada' : 'Selecione a gaveta'}
+          erro={errosOpcoes.gavetas || erros.gaveta}
           required
-          disabled={carregando || !form.corredor}
+          disabled={carregando || carregandoOpcoes || !form.corredor || !!errosOpcoes.gavetas}
         />
       </div>
 

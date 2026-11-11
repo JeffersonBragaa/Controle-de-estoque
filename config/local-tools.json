@@ -1,0 +1,11 @@
+{
+  "supabase": {
+    "version": "3.0.0",
+    "platform": "linux_amd64",
+    "path": ".tools/supabase/3.0.0/supabase",
+    "release": "https://github.com/supabase/cli/releases/tag/v3.0.0",
+    "archive": "https://github.com/supabase/cli/releases/download/v3.0.0/supabase_3.0.0_linux_amd64.tar.gz",
+    "archiveSha256": "eeb61edcd59a4735fcb5e58596574f25d03d420efca779f43ddb307e1cc5c754",
+    "binarySha256": "1dde91b59c65297cfa0d1322a7337230d307e4e2696d16181577c0725bc50560"
+  }
+}

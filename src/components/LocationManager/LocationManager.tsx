@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { Local, Corredor, Gaveta } from '@/types';
 import Input from '../Input';
 import Select from '../Select';
@@ -7,6 +7,8 @@ import Button from '../Button';
 import Modal from '../Modal';
 import ConfirmDialog from '../ConfirmDialog';
 import styles from './LocationManager.module.css';
+import { useAuth } from '@/hooks/useAuth';
+import { fetchAutenticado, getAccessToken, getSessionVersion } from '@/contexts/AuthContext';
 
 export interface LocationManagerProps {
   onToast: (mensagem: string, tipo: 'sucesso' | 'erro') => void;
@@ -15,6 +17,13 @@ export interface LocationManagerProps {
 type AbaAtiva = 'locais' | 'corredores' | 'gavetas';
 
 const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
+  const { carregando: restaurandoSessao, autenticado, erro: erroSessao, refreshUser } = useAuth();
+  const [errosLeitura, setErrosLeitura] = useState<Record<string, string>>({});
+  const [leiturasPendentes, setLeiturasPendentes] = useState<Record<string, boolean>>({});
+  const sequencias = useRef<Record<string, number>>({});
+  const ativo = useRef(false);
+  const ciclo = useRef(0);
+  const [corredoresFormulario, setCorredoresFormulario] = useState<Corredor[]>([]);
   const [abaAtiva, setAbaAtiva] = useState<AbaAtiva>('locais');
 
   // Dados
@@ -48,88 +57,85 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
   // Carregamento de dados
   // ============================================================
 
-  const carregarLocais = useCallback(async () => {
-    try {
-      const resposta = await fetch('/api/locais');
-      const json = await resposta.json();
-      if (json.success) {
-        setLocais(json.data || []);
-      }
-    } catch {
-      onToast('Erro ao carregar locais.', 'erro');
-    }
-  }, [onToast]);
+  useEffect(() => {
+    ativo.current = autenticado && !restaurandoSessao;
+    return () => { ativo.current = false; ciclo.current += 1; };
+  }, [autenticado, restaurandoSessao]);
 
-  const carregarCorredores = useCallback(async (localId?: string) => {
+  const consultar = useCallback(async <T,>(chave: string, url: string, atualizar: (dados: T[]) => void) => {
+    if (!ativo.current || !getAccessToken()) return;
+    const versao = getSessionVersion();
+    const cicloAtual = ciclo.current;
+    const sequencia = (sequencias.current[chave] || 0) + 1;
+    sequencias.current[chave] = sequencia;
+    const atual = () => ativo.current && !!getAccessToken() && versao === getSessionVersion() && cicloAtual === ciclo.current && sequencias.current[chave] === sequencia;
+    setLeiturasPendentes((estado) => ({ ...estado, [chave]: true }));
+    setErrosLeitura((estado) => ({ ...estado, [chave]: '' }));
     try {
-      const url = localId ? `/api/corredores?localId=${localId}` : '/api/corredores';
-      const resposta = await fetch(url);
+      const resposta = await fetchAutenticado(url);
       const json = await resposta.json();
-      if (json.success) {
-        setCorredores(json.data || []);
+      if (!atual()) return;
+      if (!resposta.ok || !json.success) {
+        throw new Error(resposta.status === 401 ? 'Sessão encerrada. Entre novamente.' : resposta.status === 403 ? 'Você não tem permissão para consultar estes dados.' : json.message || 'Erro ao carregar dados.');
       }
-    } catch {
-      onToast('Erro ao carregar corredores.', 'erro');
-    }
-  }, [onToast]);
-
-  const carregarGavetas = useCallback(async (corredorId?: string) => {
-    try {
-      const url = corredorId ? `/api/gavetas?corredorId=${corredorId}` : '/api/gavetas';
-      const resposta = await fetch(url);
-      const json = await resposta.json();
-      if (json.success) {
-        setGavetas(json.data || []);
-      }
-    } catch {
-      onToast('Erro ao carregar gavetas.', 'erro');
-    }
-  }, [onToast]);
-
-  const carregarCorredoresDoLocalGavetas = useCallback(async (localId: string) => {
-    try {
-      const resposta = await fetch(`/api/corredores?localId=${localId}`);
-      const json = await resposta.json();
-      if (json.success) {
-        setCorredoresDoLocalGavetas(json.data || []);
-      }
-    } catch {
-      // silencioso
+      atualizar(json.data || []);
+    } catch (erro) {
+      if (atual()) setErrosLeitura((estado) => ({ ...estado, [chave]: erro instanceof TypeError ? 'Falha na conexão com o servidor.' : erro instanceof Error ? erro.message : 'Erro ao carregar dados.' }));
+    } finally {
+      if (atual()) setLeiturasPendentes((estado) => ({ ...estado, [chave]: false }));
     }
   }, []);
 
+  const carregarLocais = useCallback(() => consultar<Local>('locais', '/api/locais', setLocais), [consultar]);
+  const carregarCorredores = useCallback((localId?: string) => consultar<Corredor>('corredores', localId ? `/api/corredores?localId=${localId}` : '/api/corredores', setCorredores), [consultar]);
+  const carregarGavetas = useCallback((corredorId?: string) => consultar<Gaveta>('gavetas', corredorId ? `/api/gavetas?corredorId=${corredorId}` : '/api/gavetas', setGavetas), [consultar]);
+  const carregarCorredoresDoLocalGavetas = useCallback((localId: string) => consultar<Corredor>('filtroCorredores', `/api/corredores?localId=${localId}`, setCorredoresDoLocalGavetas), [consultar]);
+  const carregarCorredoresFormulario = (localId: string) => {
+    setCorredoresFormulario([]);
+    sequencias.current.formulario = (sequencias.current.formulario || 0) + 1;
+    if (localId) void consultar<Corredor>('formulario', `/api/corredores?localId=${localId}`, setCorredoresFormulario);
+  };
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    carregarLocais();
-  }, [carregarLocais]);
-
+    if (!restaurandoSessao && autenticado) void carregarLocais();
+  }, [restaurandoSessao, autenticado, carregarLocais]);
   useEffect(() => {
-    if (abaAtiva === 'corredores') {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!restaurandoSessao && autenticado && abaAtiva === 'corredores') void carregarCorredores(filtroLocalCorredores || undefined);
+  }, [restaurandoSessao, autenticado, abaAtiva, filtroLocalCorredores, carregarCorredores]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!restaurandoSessao && autenticado && abaAtiva === 'gavetas') void carregarGavetas(filtroCorredorGavetas || undefined);
+  }, [restaurandoSessao, autenticado, abaAtiva, filtroCorredorGavetas, carregarGavetas]);
+  useEffect(() => {
+    if (!restaurandoSessao && autenticado && abaAtiva === 'gavetas' && filtroLocalGavetas) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      carregarCorredores(filtroLocalCorredores || undefined);
-    }
-  }, [abaAtiva, filtroLocalCorredores, carregarCorredores]);
-
-  useEffect(() => {
-    if (abaAtiva === 'gavetas') {
-      if (filtroCorredorGavetas) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        carregarGavetas(filtroCorredorGavetas);
-      } else {
-        carregarGavetas();
-      }
-    }
-  }, [abaAtiva, filtroCorredorGavetas, carregarGavetas]);
-
-  useEffect(() => {
-    if (abaAtiva === 'gavetas' && filtroLocalGavetas) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      carregarCorredoresDoLocalGavetas(filtroLocalGavetas);
+      void carregarCorredoresDoLocalGavetas(filtroLocalGavetas);
     } else {
+      sequencias.current.filtroCorredores = (sequencias.current.filtroCorredores || 0) + 1;
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setCorredoresDoLocalGavetas([]);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setFiltroCorredorGavetas('');
     }
-  }, [abaAtiva, filtroLocalGavetas, carregarCorredoresDoLocalGavetas]);
+  }, [restaurandoSessao, autenticado, abaAtiva, filtroLocalGavetas, carregarCorredoresDoLocalGavetas]);
+
+  const operacaoAtual = () => {
+    const versao = getSessionVersion();
+    const cicloAtual = ciclo.current;
+    return () => ativo.current && !!getAccessToken() && versao === getSessionVersion() && cicloAtual === ciclo.current;
+  };
+
+  const requisitar = async (url: string, options: RequestInit) => {
+    const atual = operacaoAtual();
+    if (!atual()) throw new Error('Operação de sessão cancelada.');
+    const resposta = await fetchAutenticado(url, options);
+    const json = await resposta.json();
+    if (!atual()) throw new Error('Operação de sessão cancelada.');
+    if (!resposta.ok || !json.success) throw new Error(resposta.status === 401 ? 'Sessão encerrada. Entre novamente.' : resposta.status === 403 ? 'Você não tem permissão para esta operação.' : json.message || 'Não foi possível concluir a operação.');
+    return json;
+  };
 
   // ============================================================
   // Helpers
@@ -147,7 +153,7 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
 
   const locaisOptions: SelectOption[] = locais.map((l) => ({ value: l.id, label: l.nome }));
 
-  const corredoresOptions: SelectOption[] = corredores.map((c) => ({ value: c.id, label: c.nome }));
+  const corredoresOptions: SelectOption[] = corredoresFormulario.map((c) => ({ value: c.id, label: c.nome }));
 
   const corredoresDoLocalGavetasOptions: SelectOption[] = corredoresDoLocalGavetas.map((c) => ({
     value: c.id,
@@ -163,6 +169,7 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
     setFormLocalId('');
     setFormCorredorId('');
     setFormErro('');
+    carregarCorredoresFormulario('');
     setModalCadastroAberto(true);
   };
 
@@ -172,6 +179,7 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
     setFormLocalId('localId' in item ? item.localId : '');
     setFormCorredorId('corredorId' in item ? item.corredorId : '');
     setFormErro('');
+    if ('localId' in item) carregarCorredoresFormulario(item.localId);
     setModalEdicaoAberto(true);
   };
 
@@ -185,6 +193,8 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
   // ============================================================
 
   const handleCadastrar = async () => {
+    const atual = operacaoAtual();
+    if (!atual()) return;
     if (!formNome.trim()) {
       setFormErro('O nome é obrigatório.');
       return;
@@ -215,13 +225,13 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
         body = { ...body, corredorId: formCorredorId };
       }
 
-      const resposta = await fetch(url, {
+      const json = await requisitar(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const json = await resposta.json();
 
+      if (!atual()) return;
       if (json.success) {
         onToast(json.message, 'sucesso');
         setModalCadastroAberto(false);
@@ -229,14 +239,16 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
       } else {
         setFormErro(json.message);
       }
-    } catch {
-      onToast('Falha na conexão com o servidor.', 'erro');
+    } catch (erro) {
+      if (atual()) onToast(erro instanceof TypeError ? 'Falha na conexão com o servidor.' : erro instanceof Error ? erro.message : 'Não foi possível concluir a operação.', 'erro');
     } finally {
-      setCarregando(false);
+      if (atual()) setCarregando(false);
     }
   };
 
   const handleEditar = async () => {
+    const atual = operacaoAtual();
+    if (!atual()) return;
     if (!itemSelecionado) return;
     if (!formNome.trim()) {
       setFormErro('O nome é obrigatório.');
@@ -268,13 +280,13 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
         body = { ...body, corredorId: formCorredorId };
       }
 
-      const resposta = await fetch(url, {
+      const json = await requisitar(url, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const json = await resposta.json();
 
+      if (!atual()) return;
       if (json.success) {
         onToast(json.message, 'sucesso');
         setModalEdicaoAberto(false);
@@ -283,14 +295,16 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
       } else {
         setFormErro(json.message);
       }
-    } catch {
-      onToast('Falha na conexão com o servidor.', 'erro');
+    } catch (erro) {
+      if (atual()) onToast(erro instanceof TypeError ? 'Falha na conexão com o servidor.' : erro instanceof Error ? erro.message : 'Não foi possível concluir a operação.', 'erro');
     } finally {
-      setCarregando(false);
+      if (atual()) setCarregando(false);
     }
   };
 
   const handleExcluir = async () => {
+    const atual = operacaoAtual();
+    if (!atual()) return;
     if (!itemSelecionado) return;
 
     setCarregando(true);
@@ -305,9 +319,9 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
         url = `/api/gavetas/${itemSelecionado.id}`;
       }
 
-      const resposta = await fetch(url, { method: 'DELETE' });
-      const json = await resposta.json();
+      const json = await requisitar(url, { method: 'DELETE' });
 
+      if (!atual()) return;
       if (json.success) {
         onToast(json.message, 'sucesso');
         setModalExclusaoAberto(false);
@@ -317,10 +331,10 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
         setModalExclusaoAberto(false);
         onToast(json.message, 'erro');
       }
-    } catch {
-      onToast('Falha na conexão com o servidor.', 'erro');
+    } catch (erro) {
+      if (atual()) onToast(erro instanceof TypeError ? 'Falha na conexão com o servidor.' : erro instanceof Error ? erro.message : 'Não foi possível concluir a operação.', 'erro');
     } finally {
-      setCarregando(false);
+      if (atual()) setCarregando(false);
     }
   };
 
@@ -347,6 +361,11 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
   // ============================================================
   // Render
   // ============================================================
+
+  if (restaurandoSessao) return <p role="status">Restaurando sessão...</p>;
+  if (!autenticado) return <div role="alert"><p>{erroSessao || 'Sessão encerrada. Entre novamente.'}</p><a href="/login">Ir para o login</a>{erroSessao && <Button onClick={() => { void refreshUser(); }}>Tentar novamente</Button>}</div>;
+  const erroLeitura = errosLeitura[abaAtiva] || errosLeitura.locais || (abaAtiva === 'gavetas' ? errosLeitura.filtroCorredores : '') || ((modalCadastroAberto || modalEdicaoAberto) ? errosLeitura.formulario : '');
+  const lendo = leiturasPendentes[abaAtiva] !== false || (abaAtiva !== 'locais' && leiturasPendentes.locais !== false);
 
   return (
     <div className={styles.container}>
@@ -412,8 +431,10 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
         </div>
       )}
 
+      {erroLeitura && <div role="alert"><p className={styles.erroForm}>{erroLeitura}</p><Button variante="secundario" onClick={() => { void carregarLocais(); void recarregarAba(); if (filtroLocalGavetas) void carregarCorredoresDoLocalGavetas(filtroLocalGavetas); if (formLocalId && (modalCadastroAberto || modalEdicaoAberto)) carregarCorredoresFormulario(formLocalId); }}>Tentar novamente</Button></div>}
+      {lendo && <p role="status">Carregando dados...</p>}
       {/* Lista de itens */}
-      <div className={styles.lista}>
+      <div className={styles.lista} hidden={lendo || !!erroLeitura}>
         {abaAtiva === 'locais' && (
           locais.length === 0 ? (
             <p className={styles.vazio}>Nenhum local cadastrado.</p>
@@ -521,13 +542,7 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
                   setFormLocalId(e.target.value);
                   setFormCorredorId('');
                   setFormErro('');
-                  if (e.target.value) {
-                    fetch(`/api/corredores?localId=${e.target.value}`)
-                      .then((r) => r.json())
-                      .then((json) => {
-                        if (json.success) setCorredores(json.data || []);
-                      });
-                  }
+                  carregarCorredoresFormulario(e.target.value);
                 }}
                 options={locaisOptions}
                 placeholder="Selecione o local"
@@ -600,13 +615,7 @@ const LocationManager: React.FC<LocationManagerProps> = ({ onToast }) => {
                   setFormLocalId(e.target.value);
                   setFormCorredorId('');
                   setFormErro('');
-                  if (e.target.value) {
-                    fetch(`/api/corredores?localId=${e.target.value}`)
-                      .then((r) => r.json())
-                      .then((json) => {
-                        if (json.success) setCorredores(json.data || []);
-                      });
-                  }
+                  carregarCorredoresFormulario(e.target.value);
                 }}
                 options={locaisOptions}
                 placeholder="Selecione o local"

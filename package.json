@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "local:check": "node --experimental-strip-types scripts/local/check.ts",
+    "local:test": "node --experimental-strip-types scripts/local/localEnvironment.test.ts",
+    "dev:local": "node --experimental-strip-types scripts/local/dev.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.109.0",

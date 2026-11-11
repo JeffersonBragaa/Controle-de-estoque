@@ -1,4 +1,8 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createLocalFetch, requiresLocalEnvironment, validateLocalEnvironment } from './localEnvironment';
+
+// Em desenvolvimento, configurações inválidas falham antes de criar o cliente.
+const local = requiresLocalEnvironment(process.env) ? validateLocalEnvironment(process.env) : null;
 
 // Obtenção e identificação das variáveis de ambiente
 const envSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -65,7 +69,8 @@ if (!envSupabaseUrl || !envSupabaseKey) {
 // Inicialização segura do cliente Supabase.
 // Se ausentes durante a compilação do Next.js, utiliza valor de inicialização para não quebrar o build.
 export const supabase: SupabaseClient = createClient(
-  envSupabaseUrl || 'https://unconfigured.supabase.co',
-  envSupabaseKey || 'unconfigured-key-missing-environment-variables',
+  local ? local.url : envSupabaseUrl || 'https://unconfigured.supabase.co',
+  local ? local.key! : envSupabaseKey || 'unconfigured-key-missing-environment-variables',
+  local ? { global: { fetch: createLocalFetch() } } : undefined,
 );
 
