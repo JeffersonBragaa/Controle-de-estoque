@@ -7,50 +7,29 @@ Um sistema moderno e intuitivo para gerenciamento de estoque, construído com **
 - **Dashboard Resumo:** Visualização rápida do total de produtos e dos últimos itens cadastrados.
 - **Cadastro de Produtos:** Formulário completo com validação para adicionar novos itens ao estoque.
 - **Consulta em Tempo Real:** Busca instantânea (case-insensitive) de produtos.
-- **Gestão Completa (CRUD):** Edição e exclusão de produtos com modais de confirmação.
+- **Gestão Completa (CRUD):** Edição, desativação e reativação de produtos.
 - **Feedback Visual:** Sistema de notificações (Toasts) amigáveis para ações de sucesso ou erro.
 - **Design Responsivo:** Layout adaptativo para Desktop, Tablets e Mobile.
 - **Acessibilidade:** Navegação por teclado, foco visível e suporte a leitores de tela com atributos ARIA.
 
-## 💻 Tecnologias Utilizadas
+## Tecnologias e persistência
 
-- **[Next.js 14+](https://nextjs.org/)** (React framework - App Router)
-- **[TypeScript](https://www.typescriptlang.org/)** (Tipagem estática)
-- **CSS Modules & Variáveis Nativas** (Sem dependências externas para UI/estilização)
-- **Node.js `fs`** (Armazenamento de dados local temporário em formato JSON)
+A aplicação usa Next.js 16 (App Router), TypeScript e Supabase. As rotas da API acessam o banco por meio dos repositórios em [src/repository](src/repository). O [repositório de produtos](src/repository/produtoRepository.ts) consulta a tabela `produtos` e preserva o registro ao desativá-lo.
 
-## 🛠️ Como executar o projeto localmente
+## Preparar o projeto localmente
 
-1. Clone o repositório:
-   ```bash
-   git clone https://github.com/seu-usuario/estoque-app.git
-   ```
+Com Git, npm e uma versão do Node.js com suporte a TypeScript nativo (o ambiente documentado usa Node 26), clone o projeto e instale as dependências. Os scripts de configuração local também utilizam Python 3.11 ou superior.
 
-2. Acesse o diretório do projeto:
-   ```bash
-   cd estoque-app
-   ```
+```bash
+git clone https://github.com/JeffersonBragaa/Controle-de-estoque.git
+cd Controle-de-estoque
+npm ci
+npm run local:test
+```
 
-3. Instale as dependências:
-   ```bash
-   npm install
-   ```
+Para configurar o Supabase, consulte o [guia de desenvolvimento local](docs/desenvolvimento-local.md) e o [modelo de configuração](config/local.env.example). A aplicação espera a API local em `http://127.0.0.1:54321`. A chave de serviço pertence ao ambiente privado do servidor.
 
-4. Inicie o servidor de desenvolvimento:
-   ```bash
-   npm run dev
-   ```
-
-5. Acesse no seu navegador: [http://localhost:3000](http://localhost:3000)
-
-## ⚠️ Hospedagem na Vercel (Aviso Importante)
-
-Este projeto foi construído utilizando um arquivo JSON local (`database/produtos.json`) para persistência de dados através do módulo `fs` do Node.js. 
-
-**Ao hospedar na Vercel**, é importante saber que o ambiente de execução (Serverless Functions) possui um **Sistema de Arquivos Somente Leitura (Read-Only)**. Isso significa que a aplicação funcionará para *leitura* inicial, mas **ações de cadastro, edição e exclusão de produtos falharão no ambiente de produção da Vercel** porque a aplicação não terá permissão para gravar no arquivo `produtos.json`.
-
-**Como resolver para Produção:**
-Para que o sistema funcione 100% na Vercel, será necessário substituir a camada de `FileStorage` (`src/lib/fileStorage.ts`) por um banco de dados real (como Vercel Postgres, Vercel KV, Supabase, MongoDB, Firebase, etc.). Como a arquitetura do projeto foi construída seguindo o padrão Repository, você precisará alterar apenas a implementação da persistência, sem afetar a interface ou as regras de negócio!
+A primeira fase do guia cobre a preparação e a verificação da configuração. Para testar o CRUD de ponta a ponta, é preciso ter o Supabase local inicializado, o esquema preparado e a chave de serviço desse ambiente. O guia lista o que falta para essa etapa.
 
 ## 📄 Licença
 
